@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Church Backing Music</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<meta name="theme-color" content="#14161c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<style>
+body{font-family:Segoe UI,Arial,sans-serif;background:#14161c;color:#eee;margin:0 auto;max-width:900px;padding:16px}
+h1{font-size:22px;margin:0 0 4px}
+button{font:inherit;background:#2b303c;color:#eee;border:2px solid #444b5c;border-radius:10px;padding:10px 14px;cursor:pointer}
+.big{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0}
+.big button{font-size:28px;padding:30px 6px}
+button.on{background:#1f7a46;border-color:#4ade80}
+button.next{background:#7a5a10;border-color:#fbbf24}
+#stop{background:#6b1f27}
+#now{font-size:34px;text-align:center;background:#1e222b;border-radius:10px;padding:12px;min-height:44px}
+.row{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin:10px 0}
+textarea{width:100%;box-sizing:border-box;background:#1e222b;color:#eee;border:1px solid #444b5c;border-radius:8px;font:18px Consolas,monospace;padding:8px}
+.cols{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+select,input[type=text]{font:inherit;padding:6px}
+button.live{background:#6b1f27;border-color:#f87171}
+#generate{background:#1f4f7a;font-size:20px;padding:12px 28px}
+[hidden]{display:none}
+small{color:#9aa3b5}
+@media(max-width:600px){.cols{grid-template-columns:1fr}.big button{font-size:20px;padding:24px 4px}#now{font-size:24px}}
+</style>
+</head>
+<body>
+<h1 id="title">Church Backing Music</h1>
+<div class="row"><label>Song <select id="songs"></select></label><button id="remove">Delete song</button></div>
+<small>Keys: Space start/stop, 1 Intro, 2 Chorus, 3 Verse, R Repeat, E End</small>
+<div id="now">Press Intro or Chorus to start</div>
+<div class="big">
+  <button id="bIntro">Intro</button><button id="bChorus">Chorus</button><button id="bVerse">Verse</button>
+  <button id="bRepeat">Repeat</button><button id="bEnd">End</button><button id="stop">Stop now</button>
+</div>
+<div class="row">
+  <label>Tempo <input id="tempo" type="range" min="50" max="160" value="78"> <b id="tempoV"></b></label>
+  <button id="tap">Tap tempo</button>
+  <span>Pitch <button id="down">&minus;</button> <b id="keyV"></b> <button id="up">+</button></span>
+</div>
+<div class="row">
+  <label>Rhythm <select id="rhythm">
+    <option value="keherwa">Tabla: Keherwa (8)</option>
+    <option value="dadra">Tabla: Dadra (6)</option>
+    <option value="drum">Simple drum (4/4)</option>
+    <option value="none">No rhythm</option></select></label>
+  <label>Pad <input id="padVol" type="range" min="0" max="100" value="60"></label>
+  <label>Rhythm volume <input id="drumVol" type="range" min="0" max="100" value="70"></label>
+  <label><input id="countIn" type="checkbox" checked> Count-in</label>
+</div>
+<h3>Chords <small>one line per sung line, one chord per bar. Written at pitch 0.</small></h3>
+<div class="cols">
+  <label>Intro<textarea id="tIntro" rows="5"></textarea></label>
+  <label>Chorus<textarea id="tChorus" rows="5"></textarea></label>
+  <label>Verse<textarea id="tVerse" rows="5"></textarea></label>
+</div>
+<div class="row"><button id="reset">Reset to suggested chords</button></div>
+<div id="original" style="display:none"></div>
+<h3>New song</h3>
+<div class="row"><input id="songName" type="text" placeholder="Song name">
+<label>Rhythm <select id="newRhythm"><option value="keherwa">Keherwa (8)</option><option value="dadra">Dadra (6)</option><option value="drum">Simple drum</option></select></label></div>
+<div class="row"><button id="recChorus">● Record chorus</button><label>or choose file <input id="fileChorus" type="file" accept="audio/*"></label><audio id="playChorus" controls hidden></audio></div>
+<div class="row"><button id="recVerse">● Record verse</button><label>or choose file <input id="fileVerse" type="file" accept="audio/*"></label><audio id="playVerse" controls hidden></audio></div>
+<div class="row"><button id="generate">Generate</button></div>
+<div id="makeMsg" role="status"></div>
+<h3>Keep or move a song</h3>
+<div class="row"><button id="saveFile">Save song to file</button><label>Load song file <input id="loadFile" type="file" accept=".json,application/json"></label></div>
+<div class="row"><button id="copy">Copy this song</button><button id="paste">Add pasted song</button></div>
+<textarea id="code" rows="3" placeholder="Paste a copied song here"></textarea>
+<script>
+// Suggested from a voice-only recording: a first guess, to be checked by ear.
+window.SONG = {
+  id: "jeevanadini",
+  key: "Fm",
+  tempo: 78,
+  rhythm: "keherwa",
+  Intro: "Fm Db C Fm",
+  Chorus: "Fm Fm\nDb C\nFm Bbm\nC Fm",
+  Verse: "Fm Fm\nBbm Bbm\nEb Db\nC Fm"
+};
+</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+let SONG = window.SONG;
+SONG.name = SONG.name || "Jeevanadini";
+const NAMES = ["C","Db","D","Eb","E","F","F#","G","Ab","A","Bb","B"];
+const NOTE = {C:0,"C#":1,Db:1,D:2,"D#":3,Eb:3,E:4,F:5,"F#":6,Gb:6,G:7,"G#":8,Ab:8,A:9,"A#":10,Bb:10,B:11};
+const SECTIONS = ["Intro","Chorus","Verse"];
+const PATTERNS = {
+  keherwa: {steps:["Dha","Ge","Na","Ti","Na","Ka","Dhi","Na"], perBeat:2},
+  dadra:   {steps:["Dha","Dhi","Na","Na","Ti","Na"], perBeat:3},
+  drum:    {steps:["K","H","S","H","K","K","S","H"], perBeat:2},
+  none:    {steps:["","","","","","","",""], perBeat:2}
+};
+
+let ctx, padBus, drumBus, noise, timer = null;
+let transpose = 0, section = null, queued = null, repeat = false, ending = false;
+let line = 0, bar = 0, step = 0, nextTime = 0, countLeft = 0;
+
+// ---------- chords ----------
+function parseChord(name) {
+  const m = /^([A-G](?:#|b)?)(m?)(7?)$/.exec(name);
+  if (!m || NOTE[m[1]] === undefined) return null;
+  return {root: NOTE[m[1]], minor: m[2] === "m", seven: m[3] === "7"};
+}
+function lines(sec) {
+  return $("t" + sec).value.split("\n")
+    .map(l => l.trim().split(/[\s|]+/).filter(c => parseChord(c)))
+    .filter(l => l.length);
+}
+const shift = c => NAMES[(c.root + transpose + 12) % 12] + (c.minor ? "m" : "") + (c.seven ? "7" : "");
+const freq = midi => 440 * Math.pow(2, (midi - 69 + (SONG.cents || 0) / 100) / 12);
+const tonic = () => (parseChord(SONG.key).root + transpose + 12) % 12;
+
+// ---------- sound ----------
+function initAudio() {
+  if (ctx) return;
+  ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const limit = ctx.createDynamicsCompressor(); limit.connect(ctx.destination);
+  padBus = ctx.createGain(); padBus.connect(limit);
+  drumBus = ctx.createGain(); drumBus.connect(limit);
+  noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+  const d = noise.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  volumes();
+}
+function volumes() {
+  if (!ctx) return;
+  padBus.gain.value = $("padVol").value / 100;
+  drumBus.gain.value = $("drumVol").value / 100;
+}
+function tone(bus, type, f, t, dur, peak, attack, release, f2, cutoff) {
+  const o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t);
+  if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + dur * 0.6);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.linearRampToValueAtTime(peak, t + attack);
+  if (release) { g.gain.setValueAtTime(peak, t + dur); g.gain.linearRampToValueAtTime(0.0001, t + dur + release); }
+  else g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  if (cutoff) { const lp = ctx.createBiquadFilter(); lp.frequency.value = cutoff; o.connect(lp); lp.connect(g); }
+  else o.connect(g);
+  g.connect(bus); o.start(t); o.stop(t + dur + (release || 0) + 0.05);
+}
+function hit(t, dur, peak, type, f) {
+  const s = ctx.createBufferSource(), fl = ctx.createBiquadFilter(), g = ctx.createGain();
+  s.buffer = noise; fl.type = type; fl.frequency.value = f;
+  g.gain.setValueAtTime(peak, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.connect(fl); fl.connect(g); g.connect(drumBus); s.start(t); s.stop(t + dur);
+}
+function pad(chord, t, dur) {
+  const root = (chord.root + transpose + 12) % 12;
+  const tones = [0, chord.minor ? 3 : 4, 7].concat(chord.seven ? [10] : []);
+  for (const iv of tones) {
+    const f = freq(48 + ((root + iv) % 12) + 12 * (((root + iv) % 12) < 5 ? 1 : 0));
+    tone(padBus, "sawtooth", f * 0.997, t, dur, 0.05, 0.2, 0.35, 0, 1100);
+    tone(padBus, "sawtooth", f * 1.003, t, dur, 0.05, 0.2, 0.35, 0, 1100);
+  }
+  tone(padBus, "sine", freq(36 + root), t, dur, 0.18, 0.08, 0.25);
+}
+function stroke(s, t) {
+  const sa = freq(60 + tonic());               // right-hand drum tuned to the key
+  const ge = () => tone(drumBus, "sine", 80, t, 0.4, 0.7, 0.005, 0, 120);
+  const ring = (d, v) => { tone(drumBus, "sine", sa, t, d, v, 0.002); tone(drumBus, "sine", sa * 2.01, t, d * 0.6, v * 0.4, 0.002); };
+  if (s === "Dha") { ge(); ring(0.3, 0.3); }
+  else if (s === "Dhi") { ge(); ring(0.45, 0.22); }
+  else if (s === "Ge") ge();
+  else if (s === "Na") { ring(0.22, 0.3); hit(t, 0.03, 0.15, "highpass", 3000); }
+  else if (s === "Ti") { ring(0.08, 0.2); hit(t, 0.04, 0.2, "bandpass", 2500); }
+  else if (s === "Ka") hit(t, 0.07, 0.35, "bandpass", 700);
+  else if (s === "K") tone(drumBus, "sine", 140, t, 0.25, 0.9, 0.002, 0, 45);
+  else if (s === "S") hit(t, 0.15, 0.4, "bandpass", 1800);
+  else if (s === "H") hit(t, 0.04, 0.2, "highpass", 7000);
+}
+
+// ---------- playback ----------
+function schedule() {
+  while (timer && nextTime < ctx.currentTime + 0.15) {
+    const p = PATTERNS[$("rhythm").value];
+    const stepDur = 60 / $("tempo").value / p.perBeat;
+    if (countLeft > 0) {
+      if (countLeft % p.perBeat === 0) tone(drumBus, "square", 1200, nextTime, 0.05, 0.2, 0.002);
+      show("Ready... " + Math.ceil(countLeft / p.perBeat));
+      countLeft--; nextTime += stepDur; continue;
+    }
+    step %= p.steps.length;
+    if (step === 0) {
+      let ls = lines(section);
+      if (line >= ls.length || bar >= ls[line].length) { line = 0; bar = 0; ls = lines(section); }
+      if (!ls.length) { stop(); show("No valid chords in " + section); return; }
+      const chord = parseChord(ls[line][bar]);
+      pad(chord, nextTime, stepDur * p.steps.length);
+      show(section + ": " + shift(chord) + "  (line " + (line + 1) + "/" + ls.length + ")" +
+           (ending ? " → End" : queued ? " → " + queued : ""));
+    }
+    stroke(p.steps[step], nextTime);
+    nextTime += stepDur;
+    if (++step === p.steps.length) { step = 0; advance(); }
+  }
+}
+function advance() {
+  const ls = lines(section);
+  if (++bar < (ls[line] || []).length) return;
+  bar = 0; line++;                              // end of a sung line
+  if (ending) return finish();
+  if (queued) { section = queued; queued = null; line = 0; buttons(); return; }
+  if (line < ls.length) return;
+  line = 0;
+  if (repeat) { repeat = false; }               // play this section once more
+  else if (section !== "Chorus") section = "Chorus";
+  buttons();
+}
+function finish() {
+  const p = PATTERNS[$("rhythm").value];
+  const dur = 60 / $("tempo").value / p.perBeat * p.steps.length * 1.5;
+  const key = parseChord(SONG.key);
+  pad(key, nextTime, dur);
+  stroke($("rhythm").value === "drum" ? "K" : "Dha", nextTime);
+  clearInterval(timer); timer = null; section = queued = null; ending = repeat = false;
+  buttons(); show("End");
+}
+function start(sec) {
+  initAudio(); ctx.resume();
+  section = sec; line = bar = step = 0; queued = null; ending = false;
+  countLeft = $("countIn").checked ? PATTERNS[$("rhythm").value].steps.length : 0;
+  padBus.gain.cancelScheduledValues(0); volumes();
+  nextTime = ctx.currentTime + 0.1;
+  timer = setInterval(schedule, 25);
+  buttons();
+}
+function stop() {
+  if (timer) clearInterval(timer);
+  timer = null; section = queued = null; ending = repeat = false;
+  if (ctx) { ctx.close(); ctx = null; }
+  buttons(); show("Stopped");
+}
+
+// ---------- controls ----------
+const show = text => { $("now").textContent = text; };
+function buttons() {
+  for (const s of SECTIONS) $("b" + s).className = section === s ? "on" : queued === s ? "next" : "";
+  $("bRepeat").className = repeat ? "next" : "";
+  $("bEnd").className = ending ? "next" : "";
+}
+function choose(sec) {
+  if (!timer) return start(sec);
+  queued = sec === section ? null : sec; ending = false; buttons();
+}
+function labels() {
+  $("tempoV").textContent = $("tempo").value;
+  const k = parseChord(SONG.key);
+  $("keyV").textContent = shift(k) + (transpose ? " (" + (transpose > 0 ? "+" : "") + transpose + ")" : "");
+}
+function save() {
+  const data = {tempo: $("tempo").value, rhythm: $("rhythm").value, transpose};
+  for (const s of SECTIONS) data[s] = $("t" + s).value;
+  try { localStorage.setItem("cbm-" + SONG.id, JSON.stringify(data)); } catch (e) {}
+}
+function load(useSaved) {
+  let d = SONG;
+  if (useSaved) try { d = Object.assign({}, SONG, JSON.parse(localStorage.getItem("cbm-" + SONG.id)) || {}); } catch (e) {}
+  for (const s of SECTIONS) $("t" + s).value = d[s];
+  $("tempo").value = d.tempo; $("rhythm").value = d.rhythm; transpose = Number(d.transpose) || 0;
+  labels();
+}
+
+for (const s of SECTIONS) { $("b" + s).onclick = () => choose(s); $("t" + s).oninput = save; }
+$("bRepeat").onclick = () => { if (timer) { repeat = !repeat; buttons(); } };
+$("bEnd").onclick = () => { if (timer) { ending = !ending; queued = null; buttons(); } };
+$("stop").onclick = stop;
+$("tempo").oninput = () => { labels(); save(); };
+$("rhythm").onchange = save;
+$("padVol").oninput = $("drumVol").oninput = volumes;
+$("up").onclick = () => { transpose = Math.min(6, transpose + 1); labels(); save(); };
+$("down").onclick = () => { transpose = Math.max(-6, transpose - 1); labels(); save(); };
+$("reset").onclick = () => { load(false); save(); };
+let taps = [];
+$("tap").onclick = () => {
+  const now = performance.now();
+  if (taps.length && now - taps[taps.length - 1] > 2000) taps = [];
+  taps.push(now); taps = taps.slice(-5);
+  if (taps.length > 1) {
+    const bpm = 60000 * (taps.length - 1) / (taps[taps.length - 1] - taps[0]);
+    $("tempo").value = Math.round(bpm); labels(); save();
+  }
+};
+document.addEventListener("keydown", e => {
+  if (e.target.tagName === "TEXTAREA" || e.target.type === "text" || e.repeat) return;
+  const k = e.key.toLowerCase();
+  if (k === " ") { e.preventDefault(); document.activeElement.blur(); timer ? stop() : start("Intro"); }
+  else if (k === "1") choose("Intro");
+  else if (k === "2") choose("Chorus");
+  else if (k === "3") choose("Verse");
+  else if (k === "r") $("bRepeat").click();
+  else if (k === "e") $("bEnd").click();
+});
+
+// ---------- song list ----------
+const BUILTIN = window.SONG;
+let mine = [];
+try { mine = JSON.parse(localStorage.getItem("cbm-songs")) || []; } catch (e) {}
+function store() { try { localStorage.setItem("cbm-songs", JSON.stringify(mine)); } catch (e) {} }
+function select(id) {
+  if (timer) stop();
+  SONG = [BUILTIN, ...mine].find(s => s.id === id) || BUILTIN;
+  $("songs").innerHTML = "";
+  for (const s of [BUILTIN, ...mine]) $("songs").add(new Option(s.name, s.id, false, s === SONG));
+  $("title").textContent = SONG.name;
+  $("original").hidden = SONG !== BUILTIN;
+  $("remove").hidden = SONG === BUILTIN;
+  load(true);
+  show("Press Intro or Chorus to start");
+  try { localStorage.setItem("cbm-last", SONG.id); } catch (e) {}
+}
+function addSong(s) { mine.push(s); store(); select(s.id); }
+$("songs").onchange = e => select(e.target.value);
+let armed = false;
+$("remove").onclick = () => {
+  if (!armed) { armed = true; $("remove").textContent = "Tap again to delete"; setTimeout(() => { armed = false; $("remove").textContent = "Delete song"; }, 3000); return; }
+  armed = false; $("remove").textContent = "Delete song";
+  mine = mine.filter(s => s.id !== SONG.id); store(); select(BUILTIN.id);
+};
+function songData() {
+  const data = {name: SONG.name, key: SONG.key, cents: SONG.cents || 0, tempo: $("tempo").value, rhythm: $("rhythm").value, transpose};
+  for (const s of SECTIONS) data[s] = $("t" + s).value;
+  return JSON.stringify(data);
+}
+$("copy").onclick = () => {
+  $("code").value = songData(); $("code").select();
+  if (navigator.clipboard) navigator.clipboard.writeText($("code").value).catch(() => {});
+};
+function importSong(text) {
+  try {
+    const d = JSON.parse(text);
+    if (!d.name || !parseChord(d.key) || typeof d.Chorus !== "string" || !PATTERNS[d.rhythm]) throw 0;
+    d.id = "s" + Date.now(); d.Intro = String(d.Intro || ""); d.Verse = String(d.Verse || "");
+    addSong(d); $("code").value = "";
+  } catch (e) { alertText("That is not a saved song."); show("That is not a saved song"); }
+}
+$("paste").onclick = () => importSong($("code").value);
+$("saveFile").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([songData()], {type: "application/json"}));
+  a.download = SONG.name.replace(/[\\/:*?"<>|]/g, "_") + ".song.json";
+  a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$("loadFile").onchange = async e => {
+  if (e.target.files[0]) importSong(await e.target.files[0].text());
+  e.target.value = "";
+};
+function alertText(t) { $("code").value = ""; $("code").placeholder = t; }
+let last = null;
+try { last = localStorage.getItem("cbm-last"); } catch (e) {}
+select(last);
+</script>
+<script>
+"use strict";
+// Record or choose audio, then suggest key and chords. Runs fully on the device.
+(function () {
+const takes = {Chorus: null, Verse: null};
+let rec = null, recPart = null, clock = null;
+const say = t => { $("makeMsg").textContent = t; };
+
+async function record(part) {
+  if (rec) { const same = recPart === part; rec.stop(); if (same) return; return; }
+  if (timer) stop();
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: false, noiseSuppression: false}});
+  } catch (e) {
+    say("The microphone is not available here. Open this page in your phone or laptop browser and allow the microphone, or use Choose file.");
+    return;
+  }
+  const chunks = [];
+  rec = new MediaRecorder(stream); recPart = part;
+  rec.ondataavailable = e => chunks.push(e.data);
+  rec.onstop = () => {
+    stream.getTracks().forEach(t => t.stop());
+    clearInterval(clock);
+    take(part, new Blob(chunks, {type: rec.mimeType}));
+    rec = null; $("rec" + part).textContent = "● Record " + part.toLowerCase();
+    $("rec" + part).classList.remove("live");
+  };
+  rec.start();
+  let sec = 0;
+  $("rec" + part).classList.add("live");
+  $("rec" + part).textContent = "■ Stop (0s)";
+  clock = setInterval(() => { $("rec" + part).textContent = "■ Stop (" + (++sec) + "s)"; if (sec >= 180) rec.stop(); }, 1000);
+  say("Recording " + part.toLowerCase() + ". Sing at a steady speed, with a short breath after each line.");
+}
+function take(part, blob) {
+  takes[part] = blob;
+  const a = $("play" + part); a.src = URL.createObjectURL(blob); a.hidden = false;
+  say(part + " ready. Press Generate when you have finished.");
+}
+
+// ---------- analysis ----------
+async function samples(blob) {
+  const ac = new (window.AudioContext || window.webkitAudioContext)();
+  const buf = await ac.decodeAudioData(await blob.arrayBuffer()); ac.close();
+  const off = new OfflineAudioContext(1, Math.ceil(buf.duration * 16000), 16000);
+  const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();
+  return (await off.startRendering()).getChannelData(0);
+}
+// YIN pitch tracker: one {midi, t} per 16 ms frame, midi = null when not singing
+function pitches(x) {
+  const W = 640, MAX = 230, MIN = 23, HOP = 256, out = [], d = new Float32Array(MAX + 1);
+  let peak = 0;
+  const level = [];
+  for (let s = 0; s + W + MAX < x.length; s += HOP) {
+    let e = 0; for (let i = 0; i < W; i++) e += x[s + i] * x[s + i];
+    level.push(Math.sqrt(e / W)); peak = Math.max(peak, level[level.length - 1]);
+  }
+  for (let f = 0; f < level.length; f++) {
+    const s = f * HOP; let midi = null;
+    if (level[f] > peak * 0.06) {
+      let sum = 0, found = 0;
+      for (let lag = 1; lag <= MAX; lag++) {
+        let v = 0; for (let i = 0; i < W; i++) { const q = x[s + i] - x[s + i + lag]; v += q * q; }
+        sum += v; d[lag] = sum ? v * lag / sum : 1;
+      }
+      for (let lag = MIN; lag < MAX; lag++) {
+        if (d[lag] < 0.15) { while (lag < MAX - 1 && d[lag + 1] < d[lag]) lag++; found = lag; break; }
+      }
+      if (found) {
+        const a = d[found - 1], b = d[found], c = d[found + 1], den = a - 2 * b + c;
+        const lag = found + (den ? 0.5 * (a - c) / den : 0);
+        midi = 69 + 12 * Math.log2(16000 / lag / 440);
+      }
+    }
+    out.push({midi, t: s / 16000});
+  }
+  return out;
+}
+// sung lines = stretches separated by a breath; very short ones are joined
+function phrases(p) {
+  const found = []; let cur = null, quiet = 0;
+  for (const f of p) {
+    if (f.midi === null) { if (cur && (quiet += 0.016) > 0.35) { found.push(cur); cur = null; } continue; }
+    quiet = 0;
+    if (!cur) cur = {start: f.t, end: f.t, frames: []};
+    cur.end = f.t; cur.frames.push(f);
+  }
+  if (cur) found.push(cur);
+  const joined = [];
+  for (const ph of found.filter(q => q.frames.length > 10)) {
+    const last = joined[joined.length - 1];
+    if (last && last.end - last.start < 2) { last.end = ph.end; last.frames.push(...ph.frames); }
+    else joined.push(ph);
+  }
+  return joined;
+}
+function histogram(frames, tune) {
+  const h = new Array(12).fill(0);
+  for (const f of frames) h[((Math.round(f.midi - tune) % 12) + 12) % 12]++;
+  return h;
+}
+const MAJOR = [6.35,2.23,3.48,2.33,4.38,4.09,2.52,5.19,2.39,3.66,2.29,2.88];
+const MINOR = [6.33,2.68,3.52,5.38,2.60,3.53,2.54,4.75,3.98,2.69,3.34,3.17];
+function corr(a, b) {
+  const ma = a.reduce((s, v) => s + v, 0) / 12, mb = b.reduce((s, v) => s + v, 0) / 12;
+  let n = 0, x = 0, y = 0;
+  for (let i = 0; i < 12; i++) { n += (a[i]-ma)*(b[i]-mb); x += (a[i]-ma)**2; y += (b[i]-mb)**2; }
+  return n / Math.sqrt(x * y || 1);
+}
+function findKey(h) {
+  let best = {score: -2};
+  for (let root = 0; root < 12; root++)
+    for (const [minor, profile] of [[false, MAJOR], [true, MINOR]]) {
+      const score = corr(h, profile.map((_, i) => profile[(i - root + 12) % 12]));
+      if (score > best.score) best = {root, minor, score};
+    }
+  return best;
+}
+// chords that belong to the key: [semitones above tonic, minor?, preference]
+const CHOICES = {
+  false: [[0,false,.12],[5,false,.08],[7,false,.08],[9,true,.03],[2,true,0],[4,true,0]],
+  true:  [[0,true,.12],[5,true,.08],[7,false,.08],[8,false,.04],[10,false,.02],[3,false,0]]
+};
+const chordName = (key, c) => NAMES[(key.root + c[0]) % 12] + (c[1] ? "m" : "");
+function bestChord(h, key) {
+  const total = h.reduce((s, v) => s + v, 0);
+  let best = CHOICES[key.minor][0], top = -1;
+  for (const c of CHOICES[key.minor]) {
+    const r = key.root + c[0];
+    const fit = total ? [0, c[1] ? 3 : 4, 7].reduce((s, iv, i) => s + h[(r + iv) % 12] * [1, .8, .6][i], 0) / total : 0;
+    if (fit + c[2] > top) { top = fit + c[2]; best = c; }
+  }
+  return chordName(key, best);
+}
+function chart(list, key, tune, barSec) {
+  return list.map(ph => {
+    const bars = Math.max(1, Math.min(8, Math.round((ph.end - ph.start) / barSec)));
+    const len = (ph.end - ph.start) / bars, row = [];
+    for (let b = 0; b < bars; b++) {
+      const part = ph.frames.filter(f => f.t >= ph.start + b * len && f.t <= ph.start + (b + 1) * len);
+      row.push(bestChord(histogram(part.length ? part : ph.frames, tune), key));
+    }
+    return row.join(" ");
+  }).join("\n");
+}
+async function analyse(blobs, tempo, rhythm) {
+  const parts = {};
+  for (const s of ["Chorus", "Verse"]) if (blobs[s]) parts[s] = phrases(pitches(await samples(blobs[s])));
+  const all = Object.values(parts).flat().flatMap(p => p.frames);
+  if (all.length < 150) throw new Error("I could not hear enough singing. Record at least 10 seconds, close to the microphone.");
+  let sin = 0, cos = 0;                       // how far the singer is from standard pitch
+  for (const f of all) { sin += Math.sin(2 * Math.PI * f.midi); cos += Math.cos(2 * Math.PI * f.midi); }
+  const tune = Math.atan2(sin, cos) / (2 * Math.PI);
+  const key = findKey(histogram(all, tune));
+  const p = PATTERNS[rhythm], barSec = 60 / tempo / p.perBeat * p.steps.length;
+  const tonicName = chordName(key, CHOICES[key.minor][0]);
+  const four = key.minor ? [0, 3, 2, 0] : [0, 1, 2, 0];
+  const song = {key: tonicName, tempo, rhythm, cents: Math.round(tune * 100),
+    Intro: four.map(i => chordName(key, CHOICES[key.minor][i])).join(" "),
+    Chorus: parts.Chorus ? chart(parts.Chorus, key, tune, barSec) : "",
+    Verse: parts.Verse ? chart(parts.Verse, key, tune, barSec) : ""};
+  if (!song.Chorus) song.Chorus = song.Verse;
+  if (!song.Verse) song.Verse = song.Chorus;
+  return song;
+}
+
+$("recChorus").onclick = () => record("Chorus");
+$("recVerse").onclick = () => record("Verse");
+for (const part of ["Chorus", "Verse"])
+  $("file" + part).onchange = e => { if (e.target.files[0]) take(part, e.target.files[0]); };
+$("generate").onclick = async () => {
+  if (rec) return say("Stop the recording first.");
+  const name = $("songName").value.trim();
+  if (!name) return say("Type the song name first.");
+  if (!takes.Chorus) return say("Record or choose the chorus first.");
+  say("Analysing, please wait...");
+  await new Promise(r => setTimeout(r, 50));
+  try {
+    const rhythm = $("newRhythm").value;
+    const song = await analyse(takes, 78, rhythm);
+    song.name = name; song.id = "s" + Date.now();
+    addSong(song);
+    say('Created "' + name + '" in ' + song.key + ". Press Chorus, then use Tap tempo and edit any chord that sounds wrong.");
+    takes.Chorus = takes.Verse = null;
+    $("playChorus").hidden = $("playVerse").hidden = true;
+    $("fileChorus").value = $("fileVerse").value = $("songName").value = "";
+    $("now").scrollIntoView({behavior: "smooth"});
+  } catch (e) {
+    say(e.name === "EncodingError" ? "This audio file could not be read. Try an m4a, mp3 or wav file." : e.message);
+  }
+};
+})();
+</script>
+<p><small id="offline">Open once with internet to save this page for offline use.</small></p>
+<script>
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js");
+  navigator.serviceWorker.ready.then(() => document.getElementById("offline").textContent = "Saved for offline use.");
+}
+</script>
+</body>
+</html>
